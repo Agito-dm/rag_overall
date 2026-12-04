@@ -91,6 +91,27 @@ gRPC: `127.0.0.1:50051`.
 Повторная индексация неизменённой базы
 не создаёт дубли и не требует новых embeddings.
 
+### Семантический поиск
+
+После индексации базы знаний:
+
+    python main.py --query "Зачем нужен overlap?"
+
+Изменение количества результатов:
+
+    python main.py --query "Что такое embeddings?" --top-k 5
+
+Демонстрационная серия из пяти вопросов:
+
+    python main.py --retrieval-demo
+
+Система возвращает релевантные чанки,
+cosine distance и метаданные источников.
+
+Демонстрационный режим дополнительно
+выводит метрики Hit@1 и Hit@k.
+
+
 ## База знаний и индексация
 
 Локальная база находится в `knowledge_base/`
@@ -188,3 +209,4 @@ embedding-модели или размерности векторов
 - [День 1 — Document Loading](docs/day01_report.md)
 - [День 2 — Chunking](docs/day02_report.md)
 - [День 3 — Weaviate & Embeddings](docs/day03_report.md)
+- [День 4 — Semantic Retrieval](docs/day04_report.md)
