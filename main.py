@@ -14,8 +14,10 @@ from rag_overall.config import (
     WEAVIATE_HTTP_PORT,
     load_embedding_interval,
     load_gemini_api_key,
+    load_generation_interval,
 )
 from rag_overall.embedder import Embedder
+from rag_overall.generator import Generator
 from rag_overall.loader import load_documents
 from rag_overall.retriever import retrieve
 from rag_overall.schemas import Chunk
@@ -44,6 +46,28 @@ RETRIEVAL_DEMO_CASES = (
     (
         "Почему языковая модель должна опираться на найденный контекст?",
         "07_grounded_generation.txt",
+    ),
+)
+GENERATION_DEMO_CASES = (
+    (
+        "Зачем нужен overlap?",
+        "03_chunking.txt",
+    ),
+    (
+        "Для чего нужны векторные представления текста?",
+        "04_embeddings.txt",
+    ),
+    (
+        "Как избежать дублирования объектов при повторной индексации?",
+        "05_weaviate.txt",
+    ),
+    (
+        "Какие метки источников используются в демонстрации «Фонарь»?",
+        "07_grounded_generation.txt",
+    ),
+    (
+        "Какого цвета карточка проверки источников в учебной серии «Маяк»?",
+        "08_rag_evaluation.txt",
     ),
 )
 
@@ -160,6 +184,142 @@ def run_retrieval(query: str | None, top_k: int) -> None:
         print(f"Hit@{top_k}: {hits_at_k}/{total} ({hits_at_k / total:.1%})")
 
 
+def run_ask(question: str, top_k: int) -> None:
+    """Выполняет полный цикл RAG и выводит ответ с источниками."""
+    if not question.strip():
+        raise ValueError("Вопрос не должен быть пустым.")
+
+    if top_k <= 0:
+        raise ValueError("top_k должен быть больше нуля.")
+
+    with (
+        weaviate.connect_to_local(
+            host=WEAVIATE_HOST,
+            port=WEAVIATE_HTTP_PORT,
+            grpc_port=WEAVIATE_GRPC_PORT,
+        ) as client,
+        genai.Client(api_key=load_gemini_api_key()) as gemini,
+    ):
+        if not client.collections.exists(COLLECTION_NAME):
+            raise ValueError("Коллекция не найдена. Выполните python main.py --index.")
+
+        embedder = Embedder(gemini, load_embedding_interval())
+        generator = Generator(gemini, load_generation_interval())
+
+        chunks = retrieve(
+            client,
+            embedder,
+            question,
+            top_k=top_k,
+        )
+
+        result = generator.generate(question, chunks)
+
+    print(f"\nВопрос: {question}")
+    print(f"Найдено чанков: {len(chunks)}")
+    print(f"\nОтвет:\n{result.answer}")
+
+    print("\nИсточники:")
+
+    if not result.source_chunk_ids:
+        print("Отсутствуют.")
+        return
+
+    chunks_by_id = {chunk.chunk_id: chunk for chunk in chunks}
+
+    for chunk_id in result.source_chunk_ids:
+        chunk = chunks_by_id[chunk_id]
+
+        print(f"- Source: {chunk.source_name}")
+        print(f"  Chunk ID: {chunk.chunk_id}")
+        print(f"  Distance: {chunk.distance:.4f}")
+
+
+def run_generation_demo(top_k: int) -> None:
+    """Сравнивает обычную генерацию и RAG на одинаковых вопросах."""
+    if top_k <= 0:
+        raise ValueError("top_k должен быть больше нуля.")
+
+    with (
+        weaviate.connect_to_local(
+            host=WEAVIATE_HOST,
+            port=WEAVIATE_HTTP_PORT,
+            grpc_port=WEAVIATE_GRPC_PORT,
+        ) as client,
+        genai.Client(api_key=load_gemini_api_key()) as gemini,
+    ):
+        if not client.collections.exists(COLLECTION_NAME):
+            raise ValueError("Коллекция не найдена. Выполните python main.py --index.")
+
+        embedder = Embedder(gemini, load_embedding_interval())
+        generator = Generator(gemini, load_generation_interval())
+
+        total = len(GENERATION_DEMO_CASES)
+
+        for index, (question, expected_source) in enumerate(
+            GENERATION_DEMO_CASES,
+            start=1,
+        ):
+            print("\n" + "=" * 70)
+            print(f"Вопрос [{index}/{total}]: {question}", flush=True)
+            print(f"Ожидаемый источник: {expected_source}")
+
+            baseline = generator.generate_without_context(question)
+
+            print(f"\nБез retrieval:\n{baseline}", flush=True)
+
+            chunks = retrieve(
+                client,
+                embedder,
+                question,
+                top_k=top_k,
+            )
+
+            result = generator.generate(question, chunks)
+
+            print(f"\nС retrieval:\n{result.answer}")
+            print(f"Недостаточный контекст: {result.insufficient_context}")
+
+            print("\nНайденный контекст:")
+
+            for rank, chunk in enumerate(chunks, start=1):
+                print(f"\n--- Chunk {rank} ---")
+                print(f"Source: {chunk.source_name}")
+                print(f"Chunk ID: {chunk.chunk_id}")
+                print(f"Distance: {chunk.distance:.4f}")
+                print(f"Text: {chunk.text}")
+
+            chunks_by_id = {chunk.chunk_id: chunk for chunk in chunks}
+
+            print("\nИсточники ответа:")
+
+            if not result.source_chunk_ids:
+                print("Отсутствуют.")
+
+            for chunk_id in result.source_chunk_ids:
+                chunk = chunks_by_id[chunk_id]
+
+                print(
+                    f"- {chunk.source_name} | "
+                    f"{chunk.chunk_id} | "
+                    f"distance={chunk.distance:.4f}"
+                )
+
+            cited_sources = {
+                chunks_by_id[chunk_id].source_name
+                for chunk_id in result.source_chunk_ids
+            }
+
+            print(
+                "\nОжидаемый источник указан в ответе: "
+                f"{expected_source in cited_sources}",
+                flush=True,
+            )
+
+    print("\n=== Сравнительный эксперимент завершён ===")
+    print(f"Проверено вопросов: {total}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Учебный RAG-пайплайн")
 
@@ -184,6 +344,16 @@ def main() -> int:
         action="store_true",
         help="Выполнить демонстрационную серию поисковых запросов.",
     )
+    modes.add_argument(
+        "--ask",
+        type=str,
+        help="Получить RAG-ответ на основе базы знаний.",
+    )
+    modes.add_argument(
+        "--generation-demo",
+        action="store_true",
+        help="Сравнить ответы LLM с retrieval и без retrieval.",
+    )
 
     parser.add_argument(
         "--top-k",
@@ -200,6 +370,12 @@ def main() -> int:
     knowledge_base = PROJECT_ROOT / "knowledge_base"
 
     try:
+        if args.generation_demo:
+            run_generation_demo(args.top_k)
+            return 0
+        if args.ask is not None:
+            run_ask(args.ask, args.top_k)
+            return 0
         if args.query is not None or args.retrieval_demo:
             run_retrieval(args.query, args.top_k)
             return 0

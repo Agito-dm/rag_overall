@@ -9,6 +9,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 EMBEDDING_MODEL = "gemini-embedding-001"
 EMBEDDING_DIMENSIONS = 768
 DEFAULT_EMBEDDING_INTERVAL = 1.0
+GENERATION_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_GENERATION_INTERVAL = 5.0
 
 WEAVIATE_HOST = "127.0.0.1"
 WEAVIATE_HTTP_PORT = 8081
@@ -34,6 +36,23 @@ def load_embedding_interval() -> float:
     value = os.getenv(
         "EMBEDDING_REQUEST_INTERVAL_SECONDS",
         str(DEFAULT_EMBEDDING_INTERVAL),
+    )
+
+    interval = float(value)
+
+    if not math.isfinite(interval) or interval < 0:
+        raise ValueError("Интервал должен быть конечным и неотрицательным.")
+
+    return interval
+
+
+def load_generation_interval() -> float:
+    """Загружает интервал между запросами генерации."""
+    load_dotenv(PROJECT_ROOT / ".env")
+
+    value = os.getenv(
+        "GENERATION_REQUEST_INTERVAL_SECONDS",
+        str(DEFAULT_GENERATION_INTERVAL),
     )
 
     interval = float(value)
